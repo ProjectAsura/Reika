@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="Reika.vcxproj" Id="7af2c0ac-fabb-4a18-9e21-072ba18f8387" />
+</Solution>
