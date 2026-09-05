@@ -3,5 +3,10 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Project Path="../external/asdx12/project/asdx12_2026.vcxproj" Id="2218c996-fe59-4e14-988f-c6a7250d5978">
+    <BuildType Solution="Debug|*" Project="DebugMD" />
+    <BuildType Solution="Release|*" Project="ReleaseMT" />
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Reika.vcxproj" Id="7af2c0ac-fabb-4a18-9e21-072ba18f8387" />
 </Solution>
