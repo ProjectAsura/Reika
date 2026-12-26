@@ -8,12 +8,25 @@
 // Includes
 //-----------------------------------------------------------------------------
 #include <fnd/asdxLogger.h>
-#include <edit/asdxGuiMgr.h>
+#include <fnd/asdxFileIO.h>
+#include <fnd/asdxMisc.h>
+#include <fnd/asdxPath.h>
+#include <fnd/asdxMath.h>
+#include <fnd/asdxStopWatch.h>
 #include <gfx/asdxDevice.h>
 #include <gfx/asdxTextureManager.h>
 #include <gfx/asdxModelManager.h>
 #include <gfx/asdxLegacyBarrier.h>
+#include <gfx/asdxPipelineState.h>
+#include <gfx/asdxPresetState.h>
 #include <App.h>
+
+#if REIKA_IS_DEVELOP
+#include "../external/asdx12/external/imgui/imgui.h"
+#include <edit/asdxGuiMgr.h>
+#include <gfx/asdxShaderCompiler.h>
+#include <gfx/asdxScopedMarker.h>
+#endif// REIKA_IS_DEVELOP
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -35,7 +48,10 @@ RendererApp::RendererApp(const Config& config)
     m_DeviceDesc.MaxDepthTargetCount    = 256;
     m_DeviceDesc.MaxCpuResourceCount    = 8192;
 
-#if ASDX_DEBUG
+    m_Config = config;
+    m_AllowTearing = true;
+
+#if REIKA_TARGET == REIKA_DEVELOP
     m_DeviceDesc.EnableDebug   = true;
     m_DeviceDesc.EnableCapture = true;
 #endif
@@ -53,6 +69,10 @@ RendererApp::~RendererApp()
 //-----------------------------------------------------------------------------
 bool RendererApp::OnInit()
 {
+    asdx::StopWatch timer;
+    timer.Start();
+    printf_s("Initializing... ");
+
     auto pDevice = asdx::GetD3D12Device();
 
     auto pCmd = m_GfxCmdList.Reset();
@@ -66,16 +86,15 @@ bool RendererApp::OnInit()
 
     // Shader Model 6.6 以降対応かどうかチェック.
     {
-        D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { D3D_SHADER_MODEL_6_6 };
-        auto hr = pDevice->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel));
-        if (FAILED(hr) || (shaderModel.HighestShaderModel < D3D_SHADER_MODEL_6_6))
+        auto shaderModel = asdx::GetShaderModel();
+        if (shaderModel < D3D_SHADER_MODEL_6_6)
         {
             ELOGA("Error : Shader Model 6.6 is not supported.");
             return false;
         }
     }
 
-#if ASDX_DEBUG
+#if REIKA_IS_DEVELOP
     // GUIマネージャ初期化.
     if (!asdx::GuiMgr::Instance().Init(
         pCmd,
@@ -99,7 +118,6 @@ bool RendererApp::OnInit()
     // コマンドの記録を終了.
     pCmd->Close();
 
-
     // セットアップコマンド実行.
     {
         ID3D12CommandList* pCmds[] = { pCmd };
@@ -116,6 +134,47 @@ bool RendererApp::OnInit()
         // 完了を待機.
         pGraphicsQueue->Sync(m_FrameWaitPoint);
     }
+
+    #if REIKA_IS_DEVELOP
+    // シェーダファイル監視.
+    {
+        // インクルードディレクトリ.
+        std::vector<std::string> includeDirs;
+        includeDirs.push_back("../res/shaders");
+        includeDirs.push_back("../external/asdx12/res/shaders");
+
+        // 監視ディレクトリ.
+        std::vector<std::string> dirs;
+        dirs.push_back("../res/shaders");
+        dirs.push_back("../external/asdx12/res/shaders");
+
+        // パイプラインステート監視初期化.
+        if (!asdx::InitPipelineStateWatcher(dirs, includeDirs))
+        {
+            ELOGA("Error : PipelineStateWatcher INit Failed.");
+            return false;
+        }
+    }
+    #endif
+
+    #if REIKA_IS_RELEASE
+    {
+        // フレームキャプチャー初期化.
+        if (!m_FrameCapture.Init(m_Config.Width, m_Config.Height))
+        {
+            ELOGA("Error : FrameCapture::Init() Failed.");
+            return false;
+        }
+
+        // 1フレームにかけられる時間を求める.
+        auto totalFrames = double(m_Config.FPS * m_Config.AnimationTimeSec);
+        m_OneFrameTime = (m_Config.RenderingTimeSec - m_Timer.GetRelativeSec()) / totalFrames;
+    }
+    #endif
+
+
+    timer.End();
+    printf_s("done ! --- %lf[msec]\n", timer.GetElapsedMsec());
     return true;
 }
 
@@ -124,12 +183,29 @@ bool RendererApp::OnInit()
 //-----------------------------------------------------------------------------
 void RendererApp::OnTerm()
 {
-#if ASDX_DEBUG
+    asdx::StopWatch timer;
+    timer.Start();
+
+    // フレームキャプチャー終了処理.
+    m_FrameCapture.Term();
+
+#if REIKA_IS_DEVELOP
     // GUIマネージャ終了処理.
     asdx::GuiMgr::Instance().Term();
+
+    // パイプラインステート監視終了.
+    asdx::TermPipelineStateWatcher();
 #endif
 
+    // テクスチャマネージャ終了.
+    asdx::TextureManager::Instance().Term();
 
+    // 非同期ファイルIO終了.
+    asdx::TermAsyncFileIO();
+
+    timer.End();
+    printf_s("Terminate Process ... done! %lf[msec]\n", timer.GetElapsedMsec());
+    printf_s("Total Time        ... %lf[sec]\n", m_Timer.GetRelativeSec());
 }
 
 //-----------------------------------------------------------------------------
@@ -137,12 +213,64 @@ void RendererApp::OnTerm()
 //-----------------------------------------------------------------------------
 void RendererApp::OnFrameMove(const base::FrameEventArgs& args)
 {
-#if ASDX_DEBUG
+#if REIKA_IS_DEVELOP
     // GUI描画.
     RenderDebug();
+
+    ChangeFrame(GetFrameCount());
+#else
+    // 終了時間を超えた場合.
+    if (args.AppTimeSec >= m_Config.RenderingTimeSec)
+    {
+        // 総フレーム数を求める.
+        auto totalFrame = uint32_t(m_Config.FPS * m_Config.AnimationTimeSec);
+
+        // フレーム数が足りない場合.
+        if (m_FrameCapture.GetFrameIndex() <= totalFrame)
+        { m_FrameCapture.RequestCapture(); }
+
+        ILOGA("Rendering Finished.");
+
+        // 終了リクエスト.
+        PostQuitMessage(0);
+        m_EndRequest = true;
+
+        // おしまい.
+        return;
+    }
+
+    m_FrameElapsedTime += args.ElapsedTimeSec;
+
+    // 動画1フレームの切り替え時間を超えたかどうか.
+    if (m_FrameElapsedTime >= m_OneFrameTime && GetFrameCount() > 0)
+    {
+        // キャプチャーリクエストを発行.
+        m_FrameCapture.RequestCapture();
+
+        // 1フレーム分が終わったのでリセット.
+        m_FrameElapsedTime = 0.0;
+
+        // 残りのフレーム数を求める.
+        auto restFrames = double(m_Config.FPS * m_Config.AnimationTimeSec - (m_FrameCapture.GetFrameIndex() - 1));
+
+        // 1フレーム分の描画にかける時間を調整.
+        m_OneFrameTime = (m_Config.RenderingTimeSec - m_Timer.GetRelativeSec()) / restFrames;
+
+        // フレーム切り替え処理実行.
+        ChangeFrame(m_FrameCapture.GetFrameIndex());
+    }
 #endif
+}
+
+//-----------------------------------------------------------------------------
+//      フレーム切り替え処理.
+//-----------------------------------------------------------------------------
+void RendererApp::ChangeFrame(uint32_t frameIndex)
+{
+    // 定数バッファ更新.
 
 
+    // カメラデータ更新.
 }
 
 //-----------------------------------------------------------------------------
@@ -150,6 +278,10 @@ void RendererApp::OnFrameMove(const base::FrameEventArgs& args)
 //-----------------------------------------------------------------------------
 void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
 {
+    // 終了フラグが立っていたら処理しない.
+    if (m_EndRequest)
+        return;
+
     auto idx = GetCurrentBackBufferIndex();
 
     // コマンド記録開始.
@@ -172,12 +304,12 @@ void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
     {
     }
 
-    #if ASDX_DEBUG
+    #if REIKA_IS_DEVELOP
     {
         // ImGui描画処理.
         asdx::GuiMgr::Instance().Draw(pCmd);
     }
-    #endif
+    #endif//REIKA_IS_DEVELOP
 
     barrier.Reset();
     barrier.Transition(m_ColorTarget[idx].GetResource(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
@@ -203,8 +335,15 @@ void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
         m_FrameWaitPoint = pGraphicsQueue->Signal();
     }
 
+    #if REIKA_IS_RELEASE
+    {
+        // サブミット後処理.
+        m_FrameCapture.OnFrameSubmitted();
+    }
+    #endif
+
     // 画面に表示.
-    Present(1);
+    Present(0);
 
     // フレーム同期.
     asdx::FrameSync();

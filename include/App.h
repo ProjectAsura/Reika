@@ -8,9 +8,11 @@
 //-----------------------------------------------------------------------------
 // Includes
 //-----------------------------------------------------------------------------
+#include <Define.h>
 #include <fnd/asdxMacro.h>
 #include <gfx/asdxCommandQueue.h>
 #include <fw/asdxApp.h>
+#include <fw/asdxFrameCapture.h>
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -31,9 +33,11 @@ public:
     ///////////////////////////////////////////////////////////////////////////
     struct Config
     {
-        uint32_t    Width;
-        uint32_t    Height;
-        double      DurationSec;
+        uint32_t    Width;              //!< 出力画像の横幅.
+        uint32_t    Height;             //!< 出力画像の縦幅.
+        double      RenderingTimeSec;   //!< 最大描画時間.
+        double      FPS;                //!< 出力動画のFrame Per Second.
+        double      AnimationTimeSec;   //!< 出力動画のアニメーション時間.
     };
 
     //=========================================================================
@@ -60,7 +64,13 @@ private:
     //=========================================================================
     // private variables.
     //=========================================================================
+    Config              m_Config;
     asdx::WaitPoint     m_FrameWaitPoint;
+    asdx::FrameCapture  m_FrameCapture;
+
+    double  m_OneFrameTime      = 0.0;
+    double  m_FrameElapsedTime  = 0.0;
+    bool    m_EndRequest        = false;
 
     //=========================================================================
     // private methods.
@@ -91,7 +101,7 @@ private:
     //-------------------------------------------------------------------------
     void OnResize(const base::ResizeEventArgs& args) override;
 
-#if ASDX_DEBUG
+#if REIKA_IS_DEVELOP
     //-------------------------------------------------------------------------
     //! @brief
     //-------------------------------------------------------------------------
@@ -112,4 +122,9 @@ private:
     //-------------------------------------------------------------------------
     void RenderDebug();
 #endif
+
+    //-------------------------------------------------------------------------
+    //! @brief
+    //-------------------------------------------------------------------------
+    void ChangeFrame(uint32_t frameIndex);
 };
