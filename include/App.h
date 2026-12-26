@@ -11,6 +11,7 @@
 #include <Define.h>
 #include <fnd/asdxMacro.h>
 #include <gfx/asdxCommandQueue.h>
+#include <gfx/asdxTarget.h>
 #include <fw/asdxApp.h>
 #include <fw/asdxFrameCapture.h>
 
@@ -67,6 +68,7 @@ private:
     Config              m_Config;
     asdx::WaitPoint     m_FrameWaitPoint;
     asdx::FrameCapture  m_FrameCapture;
+    asdx::ComputeTarget m_FinalTarget;
 
     double  m_OneFrameTime      = 0.0;
     double  m_FrameElapsedTime  = 0.0;

@@ -49,9 +49,9 @@ void RendererApp::RenderDebug()
     asdx::GuiMgr::Instance().Update(m_Width, m_Height);
 
 
-    auto w = 200;
-    auto h = 70;
-    ImGui::SetNextWindowPos(ImVec2(10, m_Height - h - 10));
+    auto w = 200.0f;
+    auto h = 70.0f;
+    ImGui::SetNextWindowPos(ImVec2(10, float(m_Height) - h - 10));
     ImGui::SetNextWindowSize(ImVec2(w, h));
     if (ImGui::Begin(ASDX_U8("フレーム情報"), nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar))
     {

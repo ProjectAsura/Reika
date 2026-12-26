@@ -51,7 +51,15 @@ RendererApp::RendererApp(const Config& config)
     m_Config = config;
     m_AllowTearing = true;
 
-#if REIKA_TARGET == REIKA_DEVELOP
+#if REIKA_IS_RELEASE
+    m_CreateWindow = false;
+
+    m_DeviceDesc.EnableBreakOnError   = false;
+    m_DeviceDesc.EnableBreakOnWarning = false;
+    m_DeviceDesc.EnableDRED           = false;
+    m_DeviceDesc.EnableDebug          = false;
+    m_DeviceDesc.EnableCapture        = false;
+#else
     m_DeviceDesc.EnableDebug   = true;
     m_DeviceDesc.EnableCapture = true;
 #endif
@@ -61,8 +69,7 @@ RendererApp::RendererApp(const Config& config)
 //      デストラクタです.
 //-----------------------------------------------------------------------------
 RendererApp::~RendererApp()
-{
-}
+{ OnTerm(); }
 
 //-----------------------------------------------------------------------------
 //      初期化処理です.
@@ -94,6 +101,13 @@ bool RendererApp::OnInit()
         }
     }
 
+    // フレームキャプチャー初期化.
+    if (!m_FrameCapture.Init(m_Config.Width, m_Config.Height))
+    {
+        ELOGA("Error : FrameCapture::Init() Failed.");
+        return false;
+    }
+
 #if REIKA_IS_DEVELOP
     // GUIマネージャ初期化.
     if (!asdx::GuiMgr::Instance().Init(
@@ -113,6 +127,36 @@ bool RendererApp::OnInit()
     {
         ELOGA("Error : TextureManager::Init() Failed.");
         return false;
+    }
+
+    // 出力用ターゲット
+    {
+        asdx::TargetDesc desc = {};
+        desc.Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width              = m_Config.Width;
+        desc.Height             = m_Config.Height;
+        desc.DepthOrArraySize   = 1;
+        desc.Format             = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.MipLevels          = 1;
+        desc.SampleDesc         = { 1, 0 };
+        desc.InitState          = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+        if (!m_FinalTarget.Init(&desc))
+        {
+            ELOGA("Error : CaptureTarget Init Failed.");
+            return false;
+        }
+        REIKA_DEBUG_CODE(m_FinalTarget.SetName(L"FinalTarget"));
+    }
+
+    // レンダーターゲットをクリア.
+    {
+        FLOAT clearColor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+        m_FinalTarget.ChangeState(pCmd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        auto handleCPU = m_FinalTarget.GetClearCpuHandleUAV();
+        auto handleGPU = m_FinalTarget.GetGpuHandleUAV();
+        pCmd->ClearUnorderedAccessViewFloat(handleGPU, handleCPU, m_FinalTarget.GetResource(), clearColor, 0, nullptr);
     }
 
     // コマンドの記録を終了.
@@ -157,20 +201,9 @@ bool RendererApp::OnInit()
     }
     #endif
 
-    #if REIKA_IS_RELEASE
-    {
-        // フレームキャプチャー初期化.
-        if (!m_FrameCapture.Init(m_Config.Width, m_Config.Height))
-        {
-            ELOGA("Error : FrameCapture::Init() Failed.");
-            return false;
-        }
-
-        // 1フレームにかけられる時間を求める.
-        auto totalFrames = double(m_Config.FPS * m_Config.AnimationTimeSec);
-        m_OneFrameTime = (m_Config.RenderingTimeSec - m_Timer.GetRelativeSec()) / totalFrames;
-    }
-    #endif
+    // 1フレームにかけられる時間を求める.
+    auto totalFrames = double(m_Config.FPS * m_Config.AnimationTimeSec);
+    m_OneFrameTime = (m_Config.RenderingTimeSec - m_Timer.GetRelativeSec()) / totalFrames;
 
 
     timer.End();
@@ -186,7 +219,15 @@ void RendererApp::OnTerm()
     asdx::StopWatch timer;
     timer.Start();
 
+    // レンダーターゲット解放.
+    m_FinalTarget.Term();
+
     // フレームキャプチャー終了処理.
+    if (m_FrameCapture.HasPendingCapture() && m_FrameWaitPoint.IsValid())
+    {
+        asdx::GetGraphicsQueue()->Sync(m_FrameWaitPoint);
+        m_FrameCapture.ProcessPendingCapture();
+    }
     m_FrameCapture.Term();
 
 #if REIKA_IS_DEVELOP
@@ -287,33 +328,53 @@ void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
     // コマンド記録開始.
     auto pCmd = m_GfxCmdList.Reset();
 
-    asdx::LegacyBarrier barrier;
-    barrier.Transition(m_ColorTarget[idx].GetResource(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    barrier.Apply(pCmd);
 
-
-    auto handleRTV = m_ColorTarget[idx].GetCpuHandleRTV();
-    auto handleDSV = m_DepthTarget.GetCpuHandleDSV();
-    pCmd->OMSetRenderTargets(1, &handleRTV, FALSE, &handleDSV);
-    pCmd->ClearRenderTargetView(handleRTV, m_ClearColor, 0, nullptr);
-    pCmd->ClearDepthStencilView(handleDSV, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-    pCmd->RSSetViewports(1, &m_Viewport);
-    pCmd->RSSetScissorRects(1, &m_ScissorRect);
-
-    // 描画処理.
+    // レイトレーシング.
     {
     }
 
-    #if REIKA_IS_DEVELOP
+    // デノイズ処理.
     {
-        // ImGui描画処理.
-        asdx::GuiMgr::Instance().Draw(pCmd);
     }
-    #endif//REIKA_IS_DEVELOP
 
-    barrier.Reset();
-    barrier.Transition(m_ColorTarget[idx].GetResource(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
-    barrier.Apply(pCmd);
+    // トーンマップ処理.
+    {
+    }
+
+    // テンポラルAA処理.
+    {
+    }
+
+    // 画像出力用ターゲットにコピー.
+    {
+        REIKA_DEBUG_CODE(asdx::ScopedMarker marker(pCmd, "ReadBack"));
+
+        m_FinalTarget.ChangeState(pCmd, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        m_FrameCapture.RecordReadback(pCmd, m_FinalTarget.GetResource());
+    }
+
+    if (m_CreateWindow)
+    {
+        m_ColorTarget[idx].ChangeState(pCmd, D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+        auto handleRTV = m_ColorTarget[idx].GetCpuHandleRTV();
+        auto handleDSV = m_DepthTarget.GetCpuHandleDSV();
+        pCmd->OMSetRenderTargets(1, &handleRTV, FALSE, &handleDSV);
+        pCmd->ClearRenderTargetView(handleRTV, m_ClearColor, 0, nullptr);
+        pCmd->ClearDepthStencilView(handleDSV, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        pCmd->RSSetViewports(1, &m_Viewport);
+        pCmd->RSSetScissorRects(1, &m_ScissorRect);
+
+        #if REIKA_IS_DEVELOP
+        {
+            // ImGui描画処理.
+            asdx::GuiMgr::Instance().Draw(pCmd);
+        }
+        #endif//REIKA_IS_DEVELOP
+
+        m_ColorTarget[idx].ChangeState(pCmd, D3D12_RESOURCE_STATE_PRESENT);
+    }
+
 
     // コマンド記録終了.
     pCmd->Close();
@@ -327,6 +388,13 @@ void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
         // 前フレームの描画の完了を待機.
         if (m_FrameWaitPoint.IsValid())
         { pGraphicsQueue->Sync(m_FrameWaitPoint); }
+
+        #if REIKA_IS_RELEASE
+        {
+            // 完了フレームを上書きするコマンドを投入する前に，予約済み画像を CPU へコピーする.
+            m_FrameCapture.ProcessPendingCapture();
+        }
+        #endif
 
         // コマンドを実行.
         pGraphicsQueue->Execute(_countof(pCmds), pCmds);
@@ -354,4 +422,5 @@ void RendererApp::OnFrameRender(const base::FrameEventArgs& args)
 //-----------------------------------------------------------------------------
 void RendererApp::OnResize(const base::ResizeEventArgs& args)
 {
+    ASDX_UNUSED(args);
 }

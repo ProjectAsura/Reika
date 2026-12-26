@@ -1,11 +1,15 @@
 <Solution>
   <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Master" />
+    <BuildType Name="Release" />
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
   <Project Path="../external/asdx12/project/asdx12_2026.vcxproj" Id="2218c996-fe59-4e14-988f-c6a7250d5978">
     <BuildType Solution="Debug|x64" Project="DebugMT" />
     <BuildType Solution="Debug|x86" Project="DebugMD" />
+    <BuildType Solution="Master|x64" Project="ReleaseMT" />
     <BuildType Solution="Release|*" Project="ReleaseMT" />
     <Platform Project="x64" />
   </Project>

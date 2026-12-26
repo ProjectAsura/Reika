@@ -1,1 +1,1 @@
-.\rtc.exe
+.\reika.exe
