@@ -60,8 +60,17 @@ RendererApp::RendererApp(const Config& config)
     m_DeviceDesc.EnableDebug          = false;
     m_DeviceDesc.EnableCapture        = false;
 #else
-    m_DeviceDesc.EnableDebug   = true;
-    m_DeviceDesc.EnableCapture = true;
+
+    m_DeviceDesc.EnableBreakOnError   = true;
+    m_DeviceDesc.EnableDRED           = true;
+
+    #if ASDX_DEBUG
+        m_DeviceDesc.EnableDebug   = true;
+        m_DeviceDesc.EnableCapture = true;
+    #else
+        m_DeviceDesc.EnableDebug   = false;
+        m_DeviceDesc.EnableCpature = false;
+    #endif
 #endif
 }
 
