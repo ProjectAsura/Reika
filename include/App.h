@@ -12,6 +12,7 @@
 #include <fnd/asdxMacro.h>
 #include <gfx/asdxCommandQueue.h>
 #include <gfx/asdxTarget.h>
+#include <gfx/asdxRayTracingContext.h>
 #include <fw/asdxApp.h>
 #include <fw/asdxFrameCapture.h>
 
@@ -58,7 +59,7 @@ public:
     //-------------------------------------------------------------------------
     //! @brief
     //-------------------------------------------------------------------------
-    ~RendererApp();
+    ~RendererApp() = default;
 
 
 private:
@@ -69,6 +70,10 @@ private:
     asdx::WaitPoint     m_FrameWaitPoint;
     asdx::FrameCapture  m_FrameCapture;
     asdx::ComputeTarget m_FinalTarget;
+
+    asdx::ModelHolder       m_Plane;
+    asdx::ModelHolder       m_Dosei;
+    asdx::RayTracingContext m_RayTracingContext;
 
     double  m_OneFrameTime      = 0.0;
     double  m_FrameElapsedTime  = 0.0;

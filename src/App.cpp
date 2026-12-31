@@ -75,12 +75,6 @@ RendererApp::RendererApp(const Config& config)
 }
 
 //-----------------------------------------------------------------------------
-//      デストラクタです.
-//-----------------------------------------------------------------------------
-RendererApp::~RendererApp()
-{ OnTerm(); }
-
-//-----------------------------------------------------------------------------
 //      初期化処理です.
 //-----------------------------------------------------------------------------
 bool RendererApp::OnInit()
@@ -138,6 +132,20 @@ bool RendererApp::OnInit()
         return false;
     }
 
+    // マテリアルマネージャー初期化.
+    if (!asdx::MaterialManager::Instance().Init())
+    {
+        ELOGA("Error : MaterialManager::Init() Failed.");
+        return false;
+    }
+
+    // モデルマネージャ初期化.
+    if (!asdx::ModelManager::Instance().Init())
+    {
+        ELOGA("Error : ModelManager::Init() Failed.");
+        return false;
+    }
+
     // 出力用ターゲット
     {
         asdx::TargetDesc desc = {};
@@ -158,6 +166,23 @@ bool RendererApp::OnInit()
         REIKA_DEBUG_CODE(m_FinalTarget.SetName(L"FinalTarget"));
     }
 
+    {
+        auto path = REIKA_RESOURCE_DIR("models/plane.mdb");
+        m_Plane = asdx::ModelManager::Instance().GetOrCreate(path);
+        assert(m_Plane.IsValid());
+    }
+
+    {
+        auto path = REIKA_RESOURCE_DIR("models/dosei_quad.mdb");
+        m_Dosei = asdx::ModelManager::Instance().GetOrCreate(path);
+        assert(m_Dosei.IsValid());
+    }
+
+    m_RayTracingContext.AddModel(m_Plane);
+    m_RayTracingContext.AddModel(m_Dosei);
+
+    //==============================================================
+
     // レンダーターゲットをクリア.
     {
         FLOAT clearColor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -166,6 +191,15 @@ bool RendererApp::OnInit()
         auto handleCPU = m_FinalTarget.GetClearCpuHandleUAV();
         auto handleGPU = m_FinalTarget.GetGpuHandleUAV();
         pCmd->ClearUnorderedAccessViewFloat(handleGPU, handleCPU, m_FinalTarget.GetResource(), clearColor, 0, nullptr);
+    }
+
+    // 高速化機構のビルド.
+    {
+        asdx::StopWatch timer;
+        timer.Start();
+        m_RayTracingContext.Build(pCmd);
+        timer.End();
+        printf_s("RayTracingContext Build Time %lf[msec]", timer.GetElapsedMsec());
     }
 
     // コマンドの記録を終了.
@@ -214,7 +248,6 @@ bool RendererApp::OnInit()
     auto totalFrames = double(m_Config.FPS * m_Config.AnimationTimeSec);
     m_OneFrameTime = (m_Config.RenderingTimeSec - m_Timer.GetRelativeSec()) / totalFrames;
 
-
     timer.End();
     printf_s("done ! --- %lf[msec]\n", timer.GetElapsedMsec());
     return true;
@@ -227,6 +260,11 @@ void RendererApp::OnTerm()
 {
     asdx::StopWatch timer;
     timer.Start();
+
+    m_Dosei.Reset();
+    m_Plane.Reset();
+
+    m_RayTracingContext.Reset();
 
     // レンダーターゲット解放.
     m_FinalTarget.Term();
@@ -246,6 +284,12 @@ void RendererApp::OnTerm()
     // パイプラインステート監視終了.
     asdx::TermPipelineStateWatcher();
 #endif
+
+    // モデルマネージャ終了.
+    asdx::ModelManager::Instance().Term();
+
+    // マテリアルマネージャ終了.
+    asdx::MaterialManager::Instance().Term();
 
     // テクスチャマネージャ終了.
     asdx::TextureManager::Instance().Term();
