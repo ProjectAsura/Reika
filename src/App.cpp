@@ -200,6 +200,7 @@ bool RendererApp::OnInit()
         asdx::StopWatch timer;
         timer.Start();
         m_RayTracingContext.Build(pCmd);
+        REIKA_DEBUG_CODE(m_RayTracingContext.SetName(L"RayTracingContext"));
         timer.End();
         printf_s("RayTracingContext Build Time %lf[msec]", timer.GetElapsedMsec());
     }
